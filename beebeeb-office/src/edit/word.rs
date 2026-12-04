@@ -41,7 +41,7 @@ pub(super) struct WordSession {
     opts: RenderOptions,
     /// Opened from a `.doc`: viewable and editable in memory, never saved.
     binary: bool,
-    digests: Vec<u64>,
+    digests: Vec<PageDigest>,
 }
 
 pub(super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>, OpenError> {
@@ -346,7 +346,7 @@ impl WordSession {
 
     fn change(&mut self, revision: u64) -> Change {
         self.refresh_layout();
-        let layout = self.layout.clone();
+        let layout = Arc::clone(&self.layout);
         let focus = self.s.sel.focus.clone();
         let hint = self.s.page_hint;
         let caret = layout.caret_on(&focus, hint).and_then(|c| page_rect(&layout, c.page, c.x, c.top, c.width, c.height));
@@ -368,18 +368,7 @@ impl WordSession {
         let info = doc::info_of(&layout).unwrap_or_else(|_| self.info.clone());
         let pages = (info != self.info).then(|| PagesChanged { sizes_pt: info.sizes_pt.clone() });
         let now = digests(&layout);
-        let dirty = if pages.is_some() || now.len() != self.digests.len() {
-            Dirty::All
-        } else {
-            let rects: Vec<PageRect> = now
-                .iter()
-                .zip(&self.digests)
-                .enumerate()
-                .filter(|(_, (a, b))| a != b)
-                .filter_map(|(i, _)| layout.pages.get(i).map(|p| PageRect { page: i as u32, rect: RectPt { x: 0.0, y: 0.0, w: p.w, h: p.h } }))
-                .collect();
-            if rects.len() > MAX_DIRTY_RECTS { Dirty::All } else { Dirty::Rects(rects) }
-        };
+        let dirty = if pages.is_some() || now.len() != self.digests.len() { Dirty::All } else { strips(&self.digests, &now, &layout) };
         self.info = info;
         self.digests = now;
         Change {
@@ -448,26 +437,105 @@ fn page_rect(layout: &DocLayout, page: usize, x: f32, y: f32, w: f32, h: f32) ->
     Some(PageRect { page: page as u32, rect: RectPt { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } })
 }
 
-/// One digest per page over what is drawn on it (body, header and footer items). A paragraph the layout
-/// cache kept is the same allocation, so an unchanged paragraph in an unchanged place digests the same.
-fn digests(layout: &DocLayout) -> Vec<u64> {
+/// What one page drew: a hash of the page's own data and, per placed item, its hash and vertical extent.
+struct PageDigest {
+    head: u64,
+    items: Vec<(u64, f32, f32)>,
+}
+
+/// Slack around an item's extent: strokes and glyph overhang.
+const PAD: f32 = 2.0;
+
+fn bits(h: &mut DefaultHasher, v: &[f32]) {
+    for f in v {
+        f.to_bits().hash(h);
+    }
+}
+
+/// Hash and vertical extent of one placed item, from the layout's own data. A paragraph the layout cache
+/// kept is the same allocation, so an unchanged paragraph in an unchanged place hashes the same.
+fn item_digest(it: &Placed, page_h: f32) -> (u64, f32, f32) {
+    let mut h = DefaultHasher::new();
+    let (y0, y1) = match it {
+        Placed::Lines { story, path, para, l0, l1, x, y, turn } => {
+            (0u8, *story, path, Arc::as_ptr(para) as usize, l0, l1, *turn).hash(&mut h);
+            bits(&mut h, &[*x, *y]);
+            let top = para.lines.get(*l0).map_or(0.0, |l| l.top);
+            let bottom = l1.checked_sub(1).and_then(|i| para.lines.get(i)).map_or(top, |l| l.top + l.height);
+            if *turn == wordcraft_doc::props::TextDirection::Horizontal { (*y, *y + (bottom - top).max(0.0)) } else { (0.0, page_h) }
+        }
+        Placed::Fill { rect, color } => {
+            (1u8, *color).hash(&mut h);
+            bits(&mut h, &[rect.x, rect.y, rect.w, rect.h]);
+            (rect.y, rect.y + rect.h)
+        }
+        Placed::Rule { x0, y0, x1, y1, border } => {
+            (2u8, std::mem::discriminant(&border.style), border.color).hash(&mut h);
+            bits(&mut h, &[*x0, *y0, *x1, *y1, border.width, border.space]);
+            (y0.min(*y1), y0.max(*y1))
+        }
+        Placed::Cell { rect, covered, table, row, cell, story, clip } => {
+            (3u8, covered, table, row, cell, story, clip).hash(&mut h);
+            bits(&mut h, &[rect.x, rect.y, rect.w, rect.h]);
+            (rect.y, rect.y + rect.h)
+        }
+        Placed::Object { rect, story, path, off, .. } => {
+            (4u8, story, path, off).hash(&mut h);
+            bits(&mut h, &[rect.x, rect.y, rect.w, rect.h]);
+            format!("{it:?}").hash(&mut h);
+            (0.0, page_h)
+        }
+        // Pictures, shapes, graphics and clips are rare and may be turned: debug text, whole page height.
+        other => {
+            format!("{other:?}").hash(&mut h);
+            (0.0, page_h)
+        }
+    };
+    (h.finish(), y0 - PAD, y1 + PAD)
+}
+
+/// One digest per page over what is drawn on it (body, header and footer items).
+fn digests(layout: &DocLayout) -> Vec<PageDigest> {
     layout
         .pages
         .iter()
         .map(|p| {
             let mut h = DefaultHasher::new();
             (p.w.to_bits(), p.h.to_bits(), p.first_block, p.number).hash(&mut h);
-            for it in p.items.iter().chain(&p.header).chain(&p.footer) {
-                match it {
-                    Placed::Lines { story, path, para, l0, l1, x, y, .. } => {
-                        (0u8, *story, path, Arc::as_ptr(para) as usize, l0, l1, x.to_bits(), y.to_bits()).hash(&mut h);
-                    }
-                    other => format!("{other:?}").hash(&mut h),
-                }
-            }
-            h.finish()
+            let items = p.items.iter().chain(&p.header).chain(&p.footer).map(|it| item_digest(it, p.h)).collect();
+            PageDigest { head: h.finish(), items }
         })
         .collect()
+}
+
+/// The strip of each page that differs: from the first to the last changed item, before and after, full
+/// width. A page whose own data changed is dirty whole.
+fn strips(old: &[PageDigest], now: &[PageDigest], layout: &DocLayout) -> Dirty {
+    let mut rects = Vec::new();
+    for (i, (a, b)) in old.iter().zip(now).enumerate() {
+        let Some(p) = layout.pages.get(i) else { continue };
+        let whole = RectPt { x: 0.0, y: 0.0, w: p.w, h: p.h };
+        if a.head != b.head {
+            rects.push(PageRect { page: i as u32, rect: whole });
+            continue;
+        }
+        let same = |x: &(u64, f32, f32), y: &(u64, f32, f32)| x.0 == y.0;
+        let pre = a.items.iter().zip(&b.items).take_while(|(x, y)| same(x, y)).count();
+        if pre == a.items.len() && pre == b.items.len() {
+            continue;
+        }
+        let max_suf = a.items.len().min(b.items.len()) - pre;
+        let suf = a.items.iter().rev().zip(b.items.iter().rev()).take(max_suf).take_while(|(x, y)| same(x, y)).count();
+        let (mut y0, mut y1) = (f32::MAX, f32::MIN);
+        for it in a.items[pre..a.items.len() - suf].iter().chain(&b.items[pre..b.items.len() - suf]) {
+            y0 = y0.min(it.1);
+            y1 = y1.max(it.2);
+        }
+        let (y0, y1) = (y0.clamp(0.0, p.h), y1.clamp(0.0, p.h));
+        let rect = if y1 > y0 && y0.is_finite() && y1.is_finite() { RectPt { x: 0.0, y: y0, w: p.w, h: y1 - y0 } } else { whole };
+        rects.push(PageRect { page: i as u32, rect });
+    }
+    if rects.len() > MAX_DIRTY_RECTS { Dirty::All } else { Dirty::Rects(rects) }
 }
 
 fn hex(r: u8, g: u8, b: u8) -> String {
