@@ -21,9 +21,7 @@ pub const LINE: &str = "The quick brown fox jumps over the lazy dog.";
 pub fn render(doc: &Document, page: u32, scale: f32) -> (RenderInfo, Vec<u8>) {
     let (w, h) = doc.render_size(page, scale, None).expect("render size");
     let mut out = vec![0u8; w as usize * h as usize * 4];
-    let info = doc
-        .render_page(page, scale, None, &mut out)
-        .expect("render");
+    let info = doc.render_page(page, scale, None, &mut out).expect("render");
     (info, out)
 }
 
@@ -41,39 +39,24 @@ pub fn colour_stats(rgba: &[u8]) -> (usize, f64) {
 /// Write the raster as `$BB_OUT/<name>.png` when `BB_OUT` is set, so the checkpoint can look at
 /// it; nothing is written otherwise.
 pub fn save_png(name: &str, w: u32, h: u32, rgba: &[u8]) {
-    let Some(dir) = std::env::var_os("BB_OUT") else {
-        return;
-    };
-    let png = wordcraft_render::Rendered {
-        width: w,
-        height: h,
-        pixels: rgba.to_vec(),
-    }
-    .to_png();
+    let Some(dir) = std::env::var_os("BB_OUT") else { return };
+    let png = wordcraft_render::Rendered { width: w, height: h, pixels: rgba.to_vec() }.to_png();
     assert!(!png.is_empty(), "the PNG of {name} did not encode");
     std::fs::create_dir_all(&dir).expect("create BB_OUT");
-    std::fs::write(Path::new(&dir).join(format!("{name}.png")), png)
-        .expect("write the PNG to BB_OUT");
+    std::fs::write(Path::new(&dir).join(format!("{name}.png")), png).expect("write the PNG to BB_OUT");
 }
 
 /// The canary picture: 64 x 64 of pure magenta, a colour nothing else in these fixtures uses.
 pub fn canary_png() -> Vec<u8> {
     let pixels = [0xFF, 0x00, 0xFF, 0xFF].repeat(64 * 64);
-    let png = wordcraft_render::Rendered {
-        width: 64,
-        height: 64,
-        pixels,
-    }
-    .to_png();
+    let png = wordcraft_render::Rendered { width: 64, height: 64, pixels }.to_png();
     assert!(!png.is_empty(), "the canary PNG did not encode");
     png
 }
 
 /// Pixels of the canary's colour in a rendered page.
 pub fn canary_pixels(rgba: &[u8]) -> usize {
-    rgba.chunks_exact(4)
-        .filter(|p| p[0] >= 200 && p[1] <= 80 && p[2] >= 200)
-        .count()
+    rgba.chunks_exact(4).filter(|p| p[0] >= 200 && p[1] <= 80 && p[2] >= 200).count()
 }
 
 // ---------------------------------------------------------------- zip
@@ -149,16 +132,8 @@ pub fn zip_raw(entries: &[RawEntry<'_>]) -> Vec<u8> {
 
 /// A zip archive of stored (uncompressed) entries.
 pub fn zip_stored(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let raw: Vec<RawEntry<'_>> = entries
-        .iter()
-        .map(|(name, data)| RawEntry {
-            name,
-            method: 0,
-            data,
-            crc: crc32(data),
-            unpacked: data.len() as u32,
-        })
-        .collect();
+    let raw: Vec<RawEntry<'_>> =
+        entries.iter().map(|(name, data)| RawEntry { name, method: 0, data, crc: crc32(data), unpacked: data.len() as u32 }).collect();
     zip_raw(&raw)
 }
 
@@ -168,16 +143,8 @@ pub const EMPTY_DEFLATE: [u8; 5] = [0x01, 0x00, 0x00, 0xFF, 0xFF];
 /// A zip bomb's declaration: each entry is 5 bytes of deflate that inflate to nothing, but its
 /// headers declare `unpacked` bytes. The archive is a few hundred bytes.
 pub fn zip_declaring(entries: &[(&str, u32)]) -> Vec<u8> {
-    let raw: Vec<RawEntry<'_>> = entries
-        .iter()
-        .map(|(name, unpacked)| RawEntry {
-            name,
-            method: 8,
-            data: &EMPTY_DEFLATE,
-            crc: 0,
-            unpacked: *unpacked,
-        })
-        .collect();
+    let raw: Vec<RawEntry<'_>> =
+        entries.iter().map(|(name, unpacked)| RawEntry { name, method: 8, data: &EMPTY_DEFLATE, crc: 0, unpacked: *unpacked }).collect();
     zip_raw(&raw)
 }
 
@@ -192,25 +159,16 @@ pub const NS_V: &str = "urn:schemas-microsoft-com:vml";
 pub const NS_O: &str = "urn:schemas-microsoft-com:office:office";
 pub const NS_PKG_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 pub const NS_TYPES: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
-pub const REL_DOCUMENT: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
-pub const REL_IMAGE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
-pub const REL_HYPERLINK: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
-pub const REL_SETTINGS: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
-pub const REL_TEMPLATE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate";
+pub const REL_DOCUMENT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+pub const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+pub const REL_HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+pub const REL_SETTINGS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings";
+pub const REL_TEMPLATE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate";
 pub const XML_DECL: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
 
 /// `s` safe inside an XML attribute or text.
 pub fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
 /// A WordprocessingML package written by hand: `body` inside `w:body` (a Letter page with 1"
@@ -221,12 +179,7 @@ pub fn docx_package(body: &str, rels: &str, parts: &[(&str, &[u8])]) -> Vec<u8> 
 
 /// [`docx_package`] on a page of `page` = (width, height) in twips (twentieths of a point), as
 /// Word states a page size: Letter is (12240, 15840), A4 (11906, 16838).
-pub fn docx_package_on(
-    body: &str,
-    rels: &str,
-    parts: &[(&str, &[u8])],
-    page: (u32, u32),
-) -> Vec<u8> {
+pub fn docx_package_on(body: &str, rels: &str, parts: &[(&str, &[u8])], page: (u32, u32)) -> Vec<u8> {
     let (page_w, page_h) = page;
     let settings_type = if parts.iter().any(|(name, _)| *name == "word/settings.xml") {
         r#"<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>"#
@@ -236,14 +189,12 @@ pub fn docx_package_on(
     let content_types = format!(
         r#"{XML_DECL}<Types xmlns="{NS_TYPES}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>{settings_type}</Types>"#
     );
-    let root_rels = format!(
-        r#"{XML_DECL}<Relationships xmlns="{NS_PKG_RELS}"><Relationship Id="rId1" Type="{REL_DOCUMENT}" Target="word/document.xml"/></Relationships>"#
-    );
+    let root_rels =
+        format!(r#"{XML_DECL}<Relationships xmlns="{NS_PKG_RELS}"><Relationship Id="rId1" Type="{REL_DOCUMENT}" Target="word/document.xml"/></Relationships>"#);
     let document = format!(
         r#"{XML_DECL}<w:document xmlns:w="{NS_W}" xmlns:r="{NS_R}" xmlns:wp="{NS_WP}" xmlns:a="{NS_A}" xmlns:pic="{NS_PIC}" xmlns:v="{NS_V}" xmlns:o="{NS_O}"><w:body>{body}<w:sectPr><w:pgSz w:w="{page_w}" w:h="{page_h}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
     );
-    let document_rels =
-        format!(r#"{XML_DECL}<Relationships xmlns="{NS_PKG_RELS}">{rels}</Relationships>"#);
+    let document_rels = format!(r#"{XML_DECL}<Relationships xmlns="{NS_PKG_RELS}">{rels}</Relationships>"#);
     let mut entries: Vec<(&str, &[u8])> = vec![
         ("[Content_Types].xml", content_types.as_bytes()),
         ("_rels/.rels", root_rels.as_bytes()),
@@ -271,35 +222,23 @@ pub fn picture_paragraph(blip: &str, id: u32) -> String {
 /// embedded: the positive control, which draws the canary.
 pub fn linked_docx(target: &str, external: bool, canary_part: bool) -> Vec<u8> {
     let t = xml_escape(target);
-    let mode = if external {
-        r#" TargetMode="External""#
-    } else {
-        ""
-    };
+    let mode = if external { r#" TargetMode="External""# } else { "" };
     let intro = "<w:p><w:r><w:t>The pictures below point outside this file.</w:t></w:r></w:p>";
     let embedded = picture_paragraph(r#"r:embed="rIdPic""#, 1);
     let linked = picture_paragraph(r#"r:link="rIdLink""#, 2);
     let vml = r#"<w:p><w:r><w:pict><v:shape id="s3" style="width:144pt;height:144pt"><v:imagedata r:id="rIdVml" o:title=""/></v:shape></w:pict></w:r></w:p>"#;
-    let field = format!(
-        r#"<w:p><w:fldSimple w:instr=" INCLUDEPICTURE &quot;{t}&quot; \d "><w:r><w:t>linked</w:t></w:r></w:fldSimple></w:p>"#
-    );
-    let href =
-        r#"<w:p><w:hyperlink r:id="rIdHref"><w:r><w:t>a link</w:t></w:r></w:hyperlink></w:p>"#;
+    let field = format!(r#"<w:p><w:fldSimple w:instr=" INCLUDEPICTURE &quot;{t}&quot; \d "><w:r><w:t>linked</w:t></w:r></w:fldSimple></w:p>"#);
+    let href = r#"<w:p><w:hyperlink r:id="rIdHref"><w:r><w:t>a link</w:t></w:r></w:hyperlink></w:p>"#;
     let body = format!("{intro}{embedded}{linked}{vml}{field}{href}");
     let rels = format!(
         r#"<Relationship Id="rIdPic" Type="{REL_IMAGE}" Target="{t}"{mode}/><Relationship Id="rIdLink" Type="{REL_IMAGE}" Target="{t}"{mode}/><Relationship Id="rIdVml" Type="{REL_IMAGE}" Target="{t}"{mode}/><Relationship Id="rIdHref" Type="{REL_HYPERLINK}" Target="{t}" TargetMode="External"/><Relationship Id="rIdSettings" Type="{REL_SETTINGS}" Target="settings.xml"/>"#
     );
-    let settings = format!(
-        r#"{XML_DECL}<w:settings xmlns:w="{NS_W}" xmlns:r="{NS_R}"><w:attachedTemplate r:id="rIdTpl"/></w:settings>"#
-    );
+    let settings = format!(r#"{XML_DECL}<w:settings xmlns:w="{NS_W}" xmlns:r="{NS_R}"><w:attachedTemplate r:id="rIdTpl"/></w:settings>"#);
     let settings_rels = format!(
         r#"{XML_DECL}<Relationships xmlns="{NS_PKG_RELS}"><Relationship Id="rIdTpl" Type="{REL_TEMPLATE}" Target="{t}" TargetMode="External"/></Relationships>"#
     );
     let canary = canary_png();
-    let mut parts: Vec<(&str, &[u8])> = vec![
-        ("word/settings.xml", settings.as_bytes()),
-        ("word/_rels/settings.xml.rels", settings_rels.as_bytes()),
-    ];
+    let mut parts: Vec<(&str, &[u8])> = vec![("word/settings.xml", settings.as_bytes()), ("word/_rels/settings.xml.rels", settings_rels.as_bytes())];
     if canary_part {
         parts.push(("word/media/canary.png", canary.as_slice()));
     }
@@ -309,18 +248,14 @@ pub fn linked_docx(target: &str, external: bool, canary_part: bool) -> Vec<u8> {
 /// A `file:` URL for `path` (`file:///C:/…` on Windows, `file:///tmp/…` elsewhere).
 pub fn file_url(path: &Path) -> String {
     let s = path.display().to_string().replace('\\', "/");
-    if s.starts_with('/') {
-        format!("file://{s}")
-    } else {
-        format!("file:///{s}")
-    }
+    if s.starts_with('/') { format!("file://{s}") } else { format!("file:///{s}") }
 }
 
 /// The dense two-page document of the first proof, as a model: page 1 is a shaded, coloured
 /// heading and 20 lines of text in two colours, then a page break; page 2 a heading and 3 lines.
 /// Both headings are outline level 1. Word count: 2 + 20 x 9 + 2 + 3 x 9 = 211.
 pub fn dense_model() -> wordcraft_doc::Document {
-    use wordcraft_doc::{para_block, CharProps, Paragraph, Rgb, TextColor};
+    use wordcraft_doc::{CharProps, Paragraph, Rgb, TextColor, para_block};
     let heading = CharProps {
         size: Some(28.0),
         bold: Some(true),
@@ -328,34 +263,17 @@ pub fn dense_model() -> wordcraft_doc::Document {
         shading: Some(Rgb(0xFF, 0xE0, 0x99)),
         ..CharProps::default()
     };
-    let body = CharProps {
-        size: Some(12.0),
-        ..CharProps::default()
-    };
-    let red = CharProps {
-        size: Some(12.0),
-        color: Some(TextColor::Rgb(Rgb(0xC0, 0x20, 0x20))),
-        ..CharProps::default()
-    };
+    let body = CharProps { size: Some(12.0), ..CharProps::default() };
+    let red = CharProps { size: Some(12.0), color: Some(TextColor::Rgb(Rgb(0xC0, 0x20, 0x20))), ..CharProps::default() };
     let mut first = Paragraph::with_text("Page one", heading.clone());
     first.props.outline_level = Some(0);
     let mut second = Paragraph::with_text("Page two", heading);
     second.props.outline_level = Some(0);
     let mut blocks = vec![para_block(first)];
     for i in 0..20 {
-        blocks.push(para_block(Paragraph::with_text(
-            LINE,
-            if i % 2 == 0 {
-                body.clone()
-            } else {
-                red.clone()
-            },
-        )));
+        blocks.push(para_block(Paragraph::with_text(LINE, if i % 2 == 0 { body.clone() } else { red.clone() })));
     }
-    blocks.push(para_block(Paragraph::with_text(
-        "\u{000C}",
-        CharProps::default(),
-    )));
+    blocks.push(para_block(Paragraph::with_text("\u{000C}", CharProps::default())));
     blocks.push(para_block(second));
     for _ in 0..3 {
         blocks.push(para_block(Paragraph::with_text(LINE, body.clone())));
@@ -398,10 +316,7 @@ fn put64(v: &mut [u8], at: usize, x: u64) {
 /// stream in consecutive sectors, padded to at least 4,096 bytes so no mini stream is needed. At
 /// most 3 streams and 128 sectors (one FAT sector, one directory sector).
 pub fn cfb_file(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
-    assert!(
-        streams.len() <= CFB_SECTOR / 128 - 1,
-        "one directory sector holds the root and 3 streams"
-    );
+    assert!(streams.len() <= CFB_SECTOR / 128 - 1, "one directory sector holds the root and 3 streams");
     let data: Vec<Vec<u8>> = streams
         .iter()
         .map(|(_, d)| {
@@ -419,17 +334,10 @@ pub fn cfb_file(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
         let start = fat.len() as u32;
         starts.push(start);
         for k in 0..n {
-            fat.push(if k + 1 == n {
-                CFB_END_OF_CHAIN
-            } else {
-                start + k as u32 + 1
-            });
+            fat.push(if k + 1 == n { CFB_END_OF_CHAIN } else { start + k as u32 + 1 });
         }
     }
-    assert!(
-        fat.len() <= CFB_SECTOR / 4,
-        "one FAT sector covers 128 sectors"
-    );
+    assert!(fat.len() <= CFB_SECTOR / 4, "one FAT sector covers 128 sectors");
     fat.resize(CFB_SECTOR / 4, CFB_FREE);
 
     // Header ([MS-CFB] §2.2).
@@ -484,12 +392,7 @@ pub fn cfb_file(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
         put32(&mut dir, id * 128 + 0x4C, CFB_NO_STREAM);
     }
     let mut order: Vec<usize> = (0..streams.len()).collect();
-    order.sort_by_key(|&i| {
-        (
-            streams[i].0.encode_utf16().count(),
-            streams[i].0.to_uppercase(),
-        )
-    });
+    order.sort_by_key(|&i| (streams[i].0.encode_utf16().count(), streams[i].0.to_uppercase()));
     for pair in order.windows(2) {
         put32(&mut dir, (pair[1] + 1) * 128 + 0x44, (pair[0] + 1) as u32);
     }
@@ -536,10 +439,7 @@ pub fn doc_from_text(text: &str) -> Vec<u8> {
     let chars = text.len() as u32;
     let mut word = vec![0u8; DOC_TEXT_FC as usize];
     word.extend_from_slice(text.as_bytes());
-    assert!(
-        word.len() <= 0x1000,
-        "the text must end inside cbMac (4,096 bytes)"
-    );
+    assert!(word.len() <= 0x1000, "the text must end inside cbMac (4,096 bytes)");
     // PlcPcd: aCp[2] then one Pcd: 2 bytes of flags, the fc (compressed: twice the byte offset,
     // with bit 30 set), 2 bytes of prm.
     let mut plc = Vec::new();
