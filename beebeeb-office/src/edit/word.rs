@@ -42,6 +42,13 @@ pub(super) struct WordSession {
     /// Opened from a `.doc`: viewable and editable in memory, never saved.
     binary: bool,
     digests: Vec<PageDigest>,
+    /// The layout before the last refresh: a page that is the same in both keeps its digest.
+    prev_layout: Option<Arc<DocLayout>>,
+}
+
+thread_local! {
+    /// Pages digested by this thread (a test reads it: a key must digest only the pages it touched).
+    static DIGESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>, OpenError> {
@@ -54,7 +61,7 @@ pub(super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>,
         return Err(OpenError::TooLarge(crate::limits::PAGES));
     }
     let digests = digests(&layout);
-    Ok(Box::new(WordSession { s, layout, info, limits: *limits, opts: doc::viewer_render_options(), binary, digests }))
+    Ok(Box::new(WordSession { s, layout, info, limits: *limits, opts: doc::viewer_render_options(), binary, digests, prev_layout: None }))
 }
 
 fn session(doc: &EditDoc) -> Result<&WordSession, EditError> {
@@ -169,6 +176,7 @@ impl WordSession {
     }
 
     fn refresh_layout(&mut self) {
+        self.prev_layout = Some(Arc::clone(&self.layout));
         self.layout = self.s.layout();
     }
 
@@ -367,7 +375,7 @@ impl WordSession {
         }
         let info = doc::info_of(&layout).unwrap_or_else(|_| self.info.clone());
         let pages = (info != self.info).then(|| PagesChanged { sizes_pt: info.sizes_pt.clone() });
-        let now = digests(&layout);
+        let now = digests_reusing(&layout, self.prev_layout.take().as_deref(), &self.digests);
         let dirty = if pages.is_some() || now.len() != self.digests.len() { Dirty::All } else { strips(&self.digests, &now, &layout) };
         self.info = info;
         self.digests = now;
@@ -496,14 +504,57 @@ fn item_digest(it: &Placed, page_h: f32) -> (u64, f32, f32) {
 
 /// One digest per page over what is drawn on it (body, header and footer items).
 fn digests(layout: &DocLayout) -> Vec<PageDigest> {
+    layout.pages.iter().map(page_digest).collect()
+}
+
+fn page_digest(p: &wordcraft_layout::Page) -> PageDigest {
+    DIGESTED.with(|c| c.set(c.get() + 1));
+    let mut h = DefaultHasher::new();
+    (p.w.to_bits(), p.h.to_bits(), p.first_block, p.number).hash(&mut h);
+    let items = p.items.iter().chain(&p.header).chain(&p.footer).map(|it| item_digest(it, p.h)).collect();
+    PageDigest { head: h.finish(), items }
+}
+
+/// Both items are provably drawn the same: the same paragraph allocation over the same lines at the same
+/// place, or the same fill. Anything else is "unknown" and gets digested.
+fn same_item(a: &Placed, b: &Placed) -> bool {
+    match (a, b) {
+        (
+            Placed::Lines { story: s1, path: p1, para: a1, l0: l01, l1: l11, x: x1, y: y1, turn: t1 },
+            Placed::Lines { story: s2, path: p2, para: a2, l0: l02, l1: l12, x: x2, y: y2, turn: t2 },
+        ) => {
+            Arc::ptr_eq(a1, a2)
+                && (l01, l11, t1) == (l02, l12, t2)
+                && x1.to_bits() == x2.to_bits()
+                && y1.to_bits() == y2.to_bits()
+                && s1 == s2
+                && p1 == p2
+        }
+        (Placed::Fill { rect: r1, color: c1 }, Placed::Fill { rect: r2, color: c2 }) => {
+            c1 == c2 && [r1.x, r1.y, r1.w, r1.h].map(f32::to_bits) == [r2.x, r2.y, r2.w, r2.h].map(f32::to_bits)
+        }
+        _ => false,
+    }
+}
+
+fn same_page(a: &wordcraft_layout::Page, b: &wordcraft_layout::Page) -> bool {
+    let same_list = |x: &[Placed], y: &[Placed]| x.len() == y.len() && x.iter().zip(y).all(|(i, j)| same_item(i, j));
+    (a.w.to_bits(), a.h.to_bits(), a.first_block, a.number) == (b.w.to_bits(), b.h.to_bits(), b.first_block, b.number)
+        && same_list(&a.items, &b.items)
+        && same_list(&a.header, &b.header)
+        && same_list(&a.footer, &b.footer)
+}
+
+/// The digests of `layout`, where a page identical to the one at its index in `prev` keeps its old digest:
+/// a key digests the pages the edited paragraph spans and those whose break moved, not every page.
+fn digests_reusing(layout: &DocLayout, prev: Option<&DocLayout>, old: &[PageDigest]) -> Vec<PageDigest> {
     layout
         .pages
         .iter()
-        .map(|p| {
-            let mut h = DefaultHasher::new();
-            (p.w.to_bits(), p.h.to_bits(), p.first_block, p.number).hash(&mut h);
-            let items = p.items.iter().chain(&p.header).chain(&p.footer).map(|it| item_digest(it, p.h)).collect();
-            PageDigest { head: h.finish(), items }
+        .enumerate()
+        .map(|(i, p)| match (prev.and_then(|l| l.pages.get(i)), old.get(i)) {
+            (Some(q), Some(d)) if same_page(q, p) => PageDigest { head: d.head, items: d.items.clone() },
+            _ => page_digest(p),
         })
         .collect()
 }
@@ -568,4 +619,37 @@ fn base64(bytes: &[u8]) -> String {
         out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(dead_code)]
+    use super::*;
+    use crate::edit::{EditKind, Motion};
+
+    #[path = "../../tests/common/mod.rs"]
+    mod common;
+
+    fn long_doc(paras: usize) -> Vec<u8> {
+        let mut xml = String::new();
+        for p in 0..paras {
+            xml.push_str(&format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", format!("paragraph {p} alpha beta gamma delta epsilon zeta eta theta ").repeat(10)));
+        }
+        common::docx_package(&xml, "", &[])
+    }
+
+    #[test]
+    fn typing_on_page_one_of_sixty_digests_one_page() {
+        let mut doc = EditDoc::open(EditKind::Docx, &long_doc(700), &Limits::default()).expect("opens");
+        let pages = doc.info().unwrap().sizes_pt.len();
+        assert!(pages >= 60, "fixture has {pages} pages");
+        doc.apply(&Op::Move { to: Motion::DocStart, extend: false }).unwrap();
+        doc.apply(&Op::InsertText("a".into())).unwrap();
+        for _ in 0..5 {
+            DIGESTED.with(|c| c.set(0));
+            let c = doc.apply(&Op::InsertText("a".into())).unwrap();
+            assert_eq!(DIGESTED.with(|c| c.get()), 1, "one page digested per key");
+            assert!(matches!(c.dirty, Dirty::Rects(ref r) if r.len() == 1 && r[0].page == 0));
+        }
+    }
 }

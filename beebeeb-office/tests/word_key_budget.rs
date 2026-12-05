@@ -90,6 +90,12 @@ fn word_key_budget_small_document() {
 }
 
 #[test]
+fn word_key_budget_60_page_document() {
+    let b = body(630, 480);
+    run(&b, 20, "60 pages");
+}
+
+#[test]
 fn word_key_budget_40_page_document() {
     let b = body(420, 480);
     run(&b, 15, "40 pages");
