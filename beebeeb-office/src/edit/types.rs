@@ -236,6 +236,10 @@ pub struct PagesChanged {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub revision: u64,
+    /// The id of the content state the document is in now. A caret move keeps it, every content change
+    /// makes a fresh one, Undo gives back the id before the step and Redo the id after it; an open document
+    /// starts at 0. Equal ids mean equal content, so the host can tell an undone-to-saved document is clean.
+    pub content: u64,
     pub caret: Option<PageRect>,
     pub selection: Vec<PageRect>,
     pub can_undo: bool,

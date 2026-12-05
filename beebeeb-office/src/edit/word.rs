@@ -97,20 +97,37 @@ pub(super) fn words(doc: &EditDoc) -> u32 {
 pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<WordSession>()).ok_or(EditError::Engine)?;
     let rev_before = w.s.rev();
+    let (depth_before, typing_before, can_undo, can_redo) = (w.s.undo_depth(), w.s.typing_open(), w.s.can_undo(), w.s.can_redo());
     let result = w.run_op(op);
     // A command that failed half way may still have changed the document.
     let changed = w.s.rev() != rev_before;
+    let (depth_after, typing_after) = (w.s.undo_depth(), w.s.typing_open());
     if changed {
         doc.revision += 1;
+        match op {
+            Op::Undo if can_undo => doc.content.undone(),
+            Op::Redo if can_redo => doc.content.redone(),
+            _ => {
+                // Typing merged into the open step pushes none; a full history pushes one and drops one.
+                let new_steps = if depth_after > depth_before {
+                    depth_after - depth_before
+                } else if typing_before && typing_after {
+                    0
+                } else {
+                    1
+                };
+                doc.content.edited(new_steps, depth_after);
+            }
+        }
     }
-    let revision = doc.revision;
+    let (revision, content) = (doc.revision, doc.content.current());
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<WordSession>()).ok_or(EditError::Engine)?;
     result?;
-    Ok(w.change(revision))
+    Ok(w.change(revision, content))
 }
 
 pub(super) fn hit(doc: &mut EditDoc, page: u32, x_pt: f32, y_pt: f32, mode: HitMode) -> Result<Change, EditError> {
-    let revision = doc.revision;
+    let (revision, content) = (doc.revision, doc.content.current());
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<WordSession>()).ok_or(EditError::Engine)?;
     let p = w.layout.pages.get(page as usize).ok_or(EditError::NotApplicable)?;
     if !(x_pt.is_finite() && y_pt.is_finite()) || x_pt < 0.0 || y_pt < 0.0 || x_pt > p.w || y_pt > p.h {
@@ -129,7 +146,7 @@ pub(super) fn hit(doc: &mut EditDoc, page: u32, x_pt: f32, y_pt: f32, mode: HitM
         }
         HitMode::Place | HitMode::Extend => {}
     }
-    Ok(w.change(revision))
+    Ok(w.change(revision, content))
 }
 
 pub(super) fn save(doc: &EditDoc) -> Result<Vec<u8>, SaveError> {
@@ -352,7 +369,7 @@ impl WordSession {
 
     // ------------------------------------------------------------ what changed
 
-    fn change(&mut self, revision: u64) -> Change {
+    fn change(&mut self, revision: u64, content: u64) -> Change {
         self.refresh_layout();
         let layout = Arc::clone(&self.layout);
         let focus = self.s.sel.focus.clone();
@@ -381,6 +398,7 @@ impl WordSession {
         self.digests = now;
         Change {
             revision,
+            content,
             caret,
             selection,
             can_undo: self.s.can_undo(),

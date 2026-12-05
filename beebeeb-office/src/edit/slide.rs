@@ -137,26 +137,35 @@ mod real {
     pub(in super::super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
         let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SlideSession>()).ok_or(EditError::Engine)?;
         let before = w.doc_ptr();
+        let (depth_before, had_undo, had_redo) = w.s.doc().map(|d| (d.history.undo.len(), !d.history.undo.is_empty(), !d.history.redo.is_empty())).unwrap_or_default();
         let result = w.run_op(op);
         // A command that failed half way may still have changed the document.
         let changed = !Arc::ptr_eq(&before, &w.doc_ptr());
+        let depth_after = w.s.doc().map(|d| d.history.undo.len()).unwrap_or_default();
         if changed {
             doc.revision += 1;
+            // Slides: the engine's undo steps are the ids' steps, one for one (a step that merged into the
+            // previous one, depth unchanged, only makes a fresh id).
+            match op {
+                Op::Undo if had_undo => doc.content.undone(),
+                Op::Redo if had_redo => doc.content.redone(),
+                _ => doc.content.edited(depth_after.saturating_sub(depth_before), depth_after),
+            }
         }
-        let revision = doc.revision;
+        let (revision, content) = (doc.revision, doc.content.current());
         let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SlideSession>()).ok_or(EditError::Engine)?;
         if changed {
             w.refresh();
         }
         result?;
-        Ok(w.change(revision))
+        Ok(w.change(revision, content))
     }
 
     pub(in super::super) fn hit(doc: &mut EditDoc, page: u32, x_pt: f32, y_pt: f32, mode: HitMode) -> Result<Change, EditError> {
-        let revision = doc.revision;
+        let (revision, content) = (doc.revision, doc.content.current());
         let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SlideSession>()).ok_or(EditError::Engine)?;
         w.click(page, x_pt, y_pt, mode)?;
-        Ok(w.change(revision))
+        Ok(w.change(revision, content))
     }
 
     pub(in super::super) fn save(doc: &EditDoc) -> Result<Vec<u8>, SaveError> {
@@ -486,14 +495,14 @@ mod real {
 
         // ---------------------------------------------------------------- the answer
 
-        fn change(&mut self, revision: u64) -> Change {
+        fn change(&mut self, revision: u64, content: u64) -> Change {
             let count = self.count();
             let (dirty, pages) = self.dirty_since_last(count);
             let (caret, selection) = self.carets();
             let can_undo = self.s.doc().is_ok_and(|d| !d.history.undo.is_empty());
             let can_redo = self.s.doc().is_ok_and(|d| !d.history.redo.is_empty());
             let slides = pages.is_some().then_some(count as u32);
-            Change { revision, caret, selection, can_undo, can_redo, dirty, pages, cells: Vec::new(), slides, marks: self.marks() }
+            Change { revision, content, caret, selection, can_undo, can_redo, dirty, pages, cells: Vec::new(), slides, marks: self.marks() }
         }
 
         /// Slides whose allocation changed since the last answer are dirty (whole slide); a different

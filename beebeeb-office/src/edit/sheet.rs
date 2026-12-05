@@ -185,10 +185,11 @@ impl SheetSession {
         m
     }
 
-    fn change(&self, revision: u64, cells: Vec<(u32, CellRange)>, moved: bool) -> Change {
+    fn change(&self, revision: u64, content: u64, cells: Vec<(u32, CellRange)>, moved: bool) -> Change {
         let (can_undo, can_redo) = self.s.doc().map(|d| (!d.undo.is_empty(), !d.redo.is_empty())).unwrap_or((false, false));
         Change {
             revision,
+            content,
             caret: None,
             selection: Vec::new(),
             can_undo,
@@ -278,16 +279,27 @@ pub(super) fn render_anchor(doc: &EditDoc, sheet: u32, anchor: u32, scale: f32, 
 
 pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SheetSession>()).ok_or(EditError::Engine)?;
-    let before = w.s.doc().map_err(|_| EditError::Engine)?.wb.clone();
+    let (before, depth_before, had_undo, had_redo) = {
+        let d = w.s.doc().map_err(|_| EditError::Engine)?;
+        (d.wb.clone(), d.undo.len(), !d.undo.is_empty(), !d.redo.is_empty())
+    };
     let result = w.run_op(op);
     // A command that failed half way may still have changed the workbook.
     let after = w.s.doc().map_err(|_| EditError::Engine)?.wb.clone();
     let moved = !Arc::ptr_eq(&before, &after);
     let cells = if moved { changed_cells(&before, &after) } else { Vec::new() };
-    let change = w.change(doc.revision + u64::from(moved), cells, moved);
+    let depth_after = w.s.doc().map_err(|_| EditError::Engine)?.undo.len();
     if moved {
         doc.revision += 1;
+        // Sheets: the engine's undo steps are the ids' steps, one for one (a step that merged into the
+        // previous one, depth unchanged, only makes a fresh id).
+        match op {
+            Op::Undo if had_undo => doc.content.undone(),
+            Op::Redo if had_redo => doc.content.redone(),
+            _ => doc.content.edited(depth_after.saturating_sub(depth_before), depth_after),
+        }
     }
+    let change = w.change(doc.revision, doc.content.current(), cells, moved);
     result?;
     Ok(change)
 }

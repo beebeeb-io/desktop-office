@@ -27,6 +27,8 @@ pub struct EditDoc {
     /// What the file held when it was opened (or built), for [`preserve::carry`] at save.
     original: Vec<u8>,
     revision: u64,
+    /// Ids of the content states, kept beside the engine's undo and redo stacks.
+    content: ContentIds,
     /// The engine's session for this kind (WordCraft's, for Docx); each `edit/<kind>.rs` makes and downcasts its own.
     engine: Option<Box<dyn std::any::Any + Send>>,
     /// The engine's save of `original` with no edit, made at the first save that can use it: what tells
@@ -42,7 +44,7 @@ impl EditDoc {
             EditKind::Xlsx => Some(sheet::open(bytes, limits)?),
             EditKind::Pptx => Some(slide::open(bytes, limits)?),
         };
-        Ok(EditDoc { kind, original: bytes.to_vec(), revision: 0, engine, baseline: Default::default() })
+        Ok(EditDoc { kind, original: bytes.to_vec(), revision: 0, content: ContentIds::default(), engine, baseline: Default::default() })
     }
 
     /// A new document from a built-in template (never from disk). Only Docs have more than `Blank`.
@@ -58,7 +60,7 @@ impl EditDoc {
                 _ => EditError::Engine,
             })?),
         };
-        Ok(EditDoc { kind, original: bytes, revision: 0, engine, baseline: Default::default() })
+        Ok(EditDoc { kind, original: bytes, revision: 0, content: ContentIds::default(), engine, baseline: Default::default() })
     }
 
     pub fn kind(&self) -> EditKind {
@@ -243,6 +245,62 @@ impl EditDoc {
             return sheet::render_anchor(self, sheet, anchor, scale, out);
         }
         Err(RenderError::Engine)
+    }
+}
+
+/// The ids of a document's content states. The engines' history is theirs (Word merges typing into one step), so
+/// the ids sit beside their undo and redo stacks: `undo` holds, per undo step, the id before it; `redo` the id
+/// after each undone step. Id 0 is what a fresh open is saved as.
+#[derive(Debug, Default)]
+pub(crate) struct ContentIds {
+    current: u64,
+    last: u64,
+    undo: Vec<u64>,
+    redo: Vec<u64>,
+}
+
+impl ContentIds {
+    pub(crate) fn current(&self) -> u64 {
+        self.current
+    }
+
+    fn fresh(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    /// The content changed by an ordinary edit that pushed `new_steps` undo steps (0: merged into the open one);
+    /// `depth` is the engine's undo depth after it, which drops the ids of evicted steps.
+    pub(crate) fn edited(&mut self, new_steps: usize, depth: usize) {
+        let old = self.current;
+        self.current = self.fresh();
+        self.redo.clear();
+        if new_steps > 0 {
+            self.undo.push(old);
+            for _ in 1..new_steps {
+                let mid = self.fresh();
+                self.undo.push(mid);
+            }
+        }
+        if self.undo.len() > depth {
+            self.undo.drain(..self.undo.len() - depth);
+        }
+    }
+
+    pub(crate) fn undone(&mut self) {
+        let back = match self.undo.pop() {
+            Some(id) => id,
+            None => self.fresh(),
+        };
+        self.redo.push(std::mem::replace(&mut self.current, back));
+    }
+
+    pub(crate) fn redone(&mut self) {
+        let fwd = match self.redo.pop() {
+            Some(id) => id,
+            None => self.fresh(),
+        };
+        self.undo.push(std::mem::replace(&mut self.current, fwd));
     }
 }
 
