@@ -627,7 +627,7 @@ mod tests {
     use super::*;
     use crate::edit::{EditKind, Motion};
 
-    #[path = "../../tests/common/mod.rs"]
+    #[path = "../../../../tests/common/mod.rs"]
     mod common;
 
     fn long_doc(paras: usize) -> Vec<u8> {
