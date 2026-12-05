@@ -258,10 +258,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_entry_is_unsupported_in_w1() {
+    fn garbage_is_refused_and_blank_templates_open() {
         for kind in [EditKind::Docx, EditKind::Xlsx, EditKind::Pptx] {
             assert!(EditDoc::open(kind, b"PK", &Limits::default()).is_err());
-            assert_eq!(EditDoc::new_from(kind, Template::Blank).unwrap_err(), EditError::Unsupported);
+            // Built-in templates exist since c712e51c2; Slides may answer Unsupported without `edit-slides`.
+            match EditDoc::new_from(kind, Template::Blank) {
+                Ok(d) => assert_eq!(d.kind(), kind),
+                Err(e) => assert!(kind == EditKind::Pptx && e == EditError::Unsupported, "{kind:?}: {e:?}"),
+            }
         }
         assert_eq!(preserve::carry(b"a", b"b".to_vec()).unwrap_err(), SaveError::Unsupported);
     }
