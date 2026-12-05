@@ -27,8 +27,6 @@ pub struct EditDoc {
     /// What the file held when it was opened (or built), for [`preserve::carry`] at save.
     original: Vec<u8>,
     revision: u64,
-    /// Ids of the content states, kept beside the engine's undo and redo stacks.
-    content: ContentIds,
     /// The engine's session for this kind (WordCraft's, for Docx); each `edit/<kind>.rs` makes and downcasts its own.
     engine: Option<Box<dyn std::any::Any + Send>>,
     /// The engine's save of `original` with no edit, made at the first save that can use it: what tells
@@ -44,7 +42,7 @@ impl EditDoc {
             EditKind::Xlsx => Some(sheet::open(bytes, limits)?),
             EditKind::Pptx => Some(slide::open(bytes, limits)?),
         };
-        Ok(EditDoc { kind, original: bytes.to_vec(), revision: 0, content: ContentIds::default(), engine, baseline: Default::default() })
+        Ok(EditDoc { kind, original: bytes.to_vec(), revision: 0, engine, baseline: Default::default() })
     }
 
     /// A new document from a built-in template (never from disk). Only Docs have more than `Blank`.
@@ -60,7 +58,7 @@ impl EditDoc {
                 _ => EditError::Engine,
             })?),
         };
-        Ok(EditDoc { kind, original: bytes, revision: 0, content: ContentIds::default(), engine, baseline: Default::default() })
+        Ok(EditDoc { kind, original: bytes, revision: 0, engine, baseline: Default::default() })
     }
 
     pub fn kind(&self) -> EditKind {

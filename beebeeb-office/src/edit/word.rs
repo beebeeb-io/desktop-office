@@ -19,7 +19,7 @@ use wordcraft_engine::{CmdError, Session};
 use wordcraft_layout::{DocLayout, Placed};
 use wordcraft_render::RenderOptions;
 
-use super::{Change, Clip, Dirty, EditDoc, EditError, HitMode, ListKind, Mark, Marks, Motion, Op, PageRect, PagesChanged, ParaStyle, RectPt, SaveError, TextAlign};
+use super::{ContentIds, Change, Clip, Dirty, EditDoc, EditError, HitMode, ListKind, Mark, Marks, Motion, Op, PageRect, PagesChanged, ParaStyle, RectPt, SaveError, TextAlign};
 use crate::doc::{self, DocInfo, DocKind, OutlineEntry};
 use crate::{Limits, OpenError, Rect, RenderError, RenderInfo};
 
@@ -44,6 +44,8 @@ pub(super) struct WordSession {
     digests: Vec<PageDigest>,
     /// The layout before the last refresh: a page that is the same in both keeps its digest.
     prev_layout: Option<Arc<DocLayout>>,
+    /// Ids of the content states, beside the engine's undo and redo stacks.
+    content: ContentIds,
 }
 
 thread_local! {
@@ -61,7 +63,7 @@ pub(super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>,
         return Err(OpenError::TooLarge(crate::limits::PAGES));
     }
     let digests = digests(&layout);
-    Ok(Box::new(WordSession { s, layout, info, limits: *limits, opts: doc::viewer_render_options(), binary, digests, prev_layout: None }))
+    Ok(Box::new(WordSession { s, layout, info, limits: *limits, opts: doc::viewer_render_options(), binary, digests, prev_layout: None, content: ContentIds::default() }))
 }
 
 fn session(doc: &EditDoc) -> Result<&WordSession, EditError> {
@@ -105,8 +107,8 @@ pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
     if changed {
         doc.revision += 1;
         match op {
-            Op::Undo if can_undo => doc.content.undone(),
-            Op::Redo if can_redo => doc.content.redone(),
+            Op::Undo if can_undo => w.content.undone(),
+            Op::Redo if can_redo => w.content.redone(),
             _ => {
                 // Typing merged into the open step pushes none; a full history pushes one and drops one.
                 let new_steps = if depth_after > depth_before {
@@ -116,19 +118,21 @@ pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
                 } else {
                     1
                 };
-                doc.content.edited(new_steps, depth_after);
+                w.content.edited(new_steps, depth_after);
             }
         }
     }
-    let (revision, content) = (doc.revision, doc.content.current());
+    let revision = doc.revision;
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<WordSession>()).ok_or(EditError::Engine)?;
+    let content = w.content.current();
     result?;
     Ok(w.change(revision, content))
 }
 
 pub(super) fn hit(doc: &mut EditDoc, page: u32, x_pt: f32, y_pt: f32, mode: HitMode) -> Result<Change, EditError> {
-    let (revision, content) = (doc.revision, doc.content.current());
+    let revision = doc.revision;
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<WordSession>()).ok_or(EditError::Engine)?;
+    let content = w.content.current();
     let p = w.layout.pages.get(page as usize).ok_or(EditError::NotApplicable)?;
     if !(x_pt.is_finite() && y_pt.is_finite()) || x_pt < 0.0 || y_pt < 0.0 || x_pt > p.w || y_pt > p.h {
         return Err(EditError::NotApplicable);

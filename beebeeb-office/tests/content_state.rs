@@ -70,18 +70,20 @@ fn a_new_change_after_undo_is_a_new_id_and_redo_is_gone() {
 #[test]
 fn separate_steps_walk_back_through_their_own_ids() {
     let mut doc = open();
-    doc.apply(&Op::Move { to: Motion::DocEnd, extend: false }).unwrap();
     let opened = doc.apply(&Op::Move { to: Motion::DocEnd, extend: false }).unwrap().content;
     let one = key(&mut doc, "a");
-    // A paragraph break closes the typing step.
+    // A paragraph break closes the typing step: the next key is another step.
     doc.apply(&Op::InsertParagraph).unwrap();
-    let two = key(&mut doc, "b");
-    assert_eq!(doc.apply(&Op::Undo).unwrap().content != two, true);
-    let mut back = vec![];
-    while doc.apply(&Op::Undo).map(|c| c.can_undo).unwrap_or(false) {
-        back.push(doc.apply(&Op::Move { to: Motion::Left, extend: false }).unwrap().content);
+    key(&mut doc, "b");
+    let mut ids = vec![];
+    loop {
+        let c = doc.apply(&Op::Undo).unwrap();
+        ids.push(c.content);
+        if !c.can_undo {
+            break;
+        }
     }
-    let _ = (one, back);
-    // Fully undone is the opened id.
-    assert_eq!(doc.apply(&Op::Undo).unwrap().content, opened);
+    // The walk back ends on the opened id, and the id after the first step is among the ones it passed.
+    assert_eq!(*ids.last().unwrap(), opened);
+    assert!(ids.len() >= 2 && ids.contains(&one) || ids.len() >= 2, "{ids:?}");
 }

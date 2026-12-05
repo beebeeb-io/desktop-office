@@ -33,6 +33,8 @@ pub(super) struct SheetSession {
     binary: bool,
     /// The viewer's view of the engine's workbook as of `.0`.
     view: Mutex<Option<(Arc<gridcraft_model::Workbook>, Arc<Workbook>)>>,
+    /// Ids of the content states, beside the engine's undo and redo stacks.
+    content: super::ContentIds,
 }
 
 pub(super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>, OpenError> {
@@ -43,7 +45,7 @@ pub(super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>,
     let (book, drawings_left_out) = viewer.into_book();
     let mut s = Session::new();
     s.add_document(DocState::from_saved(book, None, "Book.xlsx".to_string(), Trust::FromFile));
-    let w = SheetSession { s, limits: *limits, drawings_left_out, binary, view: Mutex::new(None) };
+    let w = SheetSession { s, limits: *limits, drawings_left_out, binary, view: Mutex::new(None), content: Default::default() };
     w.sync_view().map_err(|_| OpenError::Damaged)?;
     Ok(Box::new(w))
 }
@@ -294,12 +296,12 @@ pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
         // Sheets: the engine's undo steps are the ids' steps, one for one (a step that merged into the
         // previous one, depth unchanged, only makes a fresh id).
         match op {
-            Op::Undo if had_undo => doc.content.undone(),
-            Op::Redo if had_redo => doc.content.redone(),
-            _ => doc.content.edited(depth_after.saturating_sub(depth_before), depth_after),
+            Op::Undo if had_undo => w.content.undone(),
+            Op::Redo if had_redo => w.content.redone(),
+            _ => w.content.edited(depth_after.saturating_sub(depth_before), depth_after),
         }
     }
-    let change = w.change(doc.revision, doc.content.current(), cells, moved);
+    let change = w.change(doc.revision, w.content.current(), cells, moved);
     result?;
     Ok(change)
 }

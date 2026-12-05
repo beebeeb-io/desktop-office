@@ -84,6 +84,8 @@ mod real {
         deck: Deck,
         /// The slides as of the last answer, by identity: a slide whose allocation changed is dirty.
         prev: Vec<Arc<Slide>>,
+        /// Ids of the content states, beside the engine's undo and redo stacks.
+        content: super::super::ContentIds,
     }
 
     pub(in super::super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>, OpenError> {
@@ -92,7 +94,7 @@ mod real {
         let st = deckcraft_engine::DocState::new(deck.presentation().clone(), None, "deck".into());
         s.add_document(st);
         let prev = s.doc().map_err(|_| OpenError::Damaged)?.doc.slides.clone();
-        Ok(Box::new(SlideSession { s, deck, prev }))
+        Ok(Box::new(SlideSession { s, deck, prev, content: Default::default() }))
     }
 
     fn session(doc: &EditDoc) -> Result<&SlideSession, EditError> {
@@ -147,13 +149,14 @@ mod real {
             // Slides: the engine's undo steps are the ids' steps, one for one (a step that merged into the
             // previous one, depth unchanged, only makes a fresh id).
             match op {
-                Op::Undo if had_undo => doc.content.undone(),
-                Op::Redo if had_redo => doc.content.redone(),
-                _ => doc.content.edited(depth_after.saturating_sub(depth_before), depth_after),
+                Op::Undo if had_undo => w.content.undone(),
+                Op::Redo if had_redo => w.content.redone(),
+                _ => w.content.edited(depth_after.saturating_sub(depth_before), depth_after),
             }
         }
-        let (revision, content) = (doc.revision, doc.content.current());
+        let revision = doc.revision;
         let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SlideSession>()).ok_or(EditError::Engine)?;
+        let content = w.content.current();
         if changed {
             w.refresh();
         }
@@ -162,8 +165,9 @@ mod real {
     }
 
     pub(in super::super) fn hit(doc: &mut EditDoc, page: u32, x_pt: f32, y_pt: f32, mode: HitMode) -> Result<Change, EditError> {
-        let (revision, content) = (doc.revision, doc.content.current());
+        let revision = doc.revision;
         let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SlideSession>()).ok_or(EditError::Engine)?;
+        let content = w.content.current();
         w.click(page, x_pt, y_pt, mode)?;
         Ok(w.change(revision, content))
     }
