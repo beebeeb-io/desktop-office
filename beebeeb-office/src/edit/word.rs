@@ -622,13 +622,17 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+#[allow(dead_code)]
+mod common_fixture;
+
+#[cfg(test)]
 mod tests {
     #![allow(dead_code)]
     use super::*;
     use crate::edit::{EditKind, Motion};
 
-    #[path = "../../../../tests/common/mod.rs"]
-    mod common;
+    use super::common_fixture as common;
 
     fn long_doc(paras: usize) -> Vec<u8> {
         let mut xml = String::new();
