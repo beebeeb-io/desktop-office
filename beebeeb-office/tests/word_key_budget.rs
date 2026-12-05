@@ -71,8 +71,9 @@ fn run(bytes: &[u8], pages_down: usize, label: &str) {
         }
     }
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let p50 = times[times.len() / 2];
     let p95 = times[(times.len() * 95) / 100 - 1];
-    eprintln!("{label}: {pages} pages, p95 {p95:.2} ms, {small}/200 keys with a strip under a quarter page");
+    eprintln!("{label}: {pages} pages, p50 {p50:.2} ms, p95 {p95:.2} ms, {small}/200 keys with a strip under a quarter page");
     assert!(
         small >= 180,
         "{label}: only {small}/200 typed characters dirtied a strip under a quarter of the page"
