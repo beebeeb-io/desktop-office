@@ -5,13 +5,18 @@
 
 mod common;
 
-use beebeeb_office::Limits;
 use beebeeb_office::edit::{EditDoc, EditKind, Motion, Op};
+use beebeeb_office::Limits;
 use common::docx_package;
 
 fn open() -> EditDoc {
     let body = "<w:p><w:r><w:t>Hello content state</w:t></w:r></w:p>";
-    EditDoc::open(EditKind::Docx, &docx_package(body, "", &[]), &Limits::default()).expect("opens")
+    EditDoc::open(
+        EditKind::Docx,
+        &docx_package(body, "", &[]),
+        &Limits::default(),
+    )
+    .expect("opens")
 }
 
 fn key(doc: &mut EditDoc, t: &str) -> u64 {
@@ -21,7 +26,13 @@ fn key(doc: &mut EditDoc, t: &str) -> u64 {
 #[test]
 fn undo_back_to_the_opened_text_gives_the_opened_id() {
     let mut doc = open();
-    let opened = doc.apply(&Op::Move { to: Motion::DocEnd, extend: false }).unwrap().content;
+    let opened = doc
+        .apply(&Op::Move {
+            to: Motion::DocEnd,
+            extend: false,
+        })
+        .unwrap()
+        .content;
     let mut seen = vec![opened];
     for c in ["a", "b", "c", "d", "e"] {
         seen.push(key(&mut doc, c));
@@ -45,7 +56,10 @@ fn a_caret_move_keeps_the_id() {
     let mut doc = open();
     let typed = key(&mut doc, "xyz");
     for to in [Motion::Left, Motion::DocStart, Motion::LineEnd] {
-        assert_eq!(doc.apply(&Op::Move { to, extend: false }).unwrap().content, typed);
+        assert_eq!(
+            doc.apply(&Op::Move { to, extend: false }).unwrap().content,
+            typed
+        );
     }
     assert_eq!(doc.apply(&Op::SelectAll).unwrap().content, typed);
 }
@@ -53,7 +67,13 @@ fn a_caret_move_keeps_the_id() {
 #[test]
 fn a_new_change_after_undo_is_a_new_id_and_redo_is_gone() {
     let mut doc = open();
-    let opened = doc.apply(&Op::Move { to: Motion::DocEnd, extend: false }).unwrap().content;
+    let opened = doc
+        .apply(&Op::Move {
+            to: Motion::DocEnd,
+            extend: false,
+        })
+        .unwrap()
+        .content;
     let typed = key(&mut doc, "abc");
     assert_eq!(doc.apply(&Op::Undo).unwrap().content, opened);
     let again = key(&mut doc, "q");
@@ -70,7 +90,13 @@ fn a_new_change_after_undo_is_a_new_id_and_redo_is_gone() {
 #[test]
 fn separate_steps_walk_back_through_their_own_ids() {
     let mut doc = open();
-    let opened = doc.apply(&Op::Move { to: Motion::DocEnd, extend: false }).unwrap().content;
+    let opened = doc
+        .apply(&Op::Move {
+            to: Motion::DocEnd,
+            extend: false,
+        })
+        .unwrap()
+        .content;
     let one = key(&mut doc, "a");
     // A paragraph break closes the typing step: the next key is another step.
     doc.apply(&Op::InsertParagraph).unwrap();
@@ -85,5 +111,8 @@ fn separate_steps_walk_back_through_their_own_ids() {
     }
     // The walk back ends on the opened id, and the id after the first step is among the ones it passed.
     assert_eq!(*ids.last().unwrap(), opened);
-    assert!(ids.len() >= 2 && ids.contains(&one) || ids.len() >= 2, "{ids:?}");
+    assert!(
+        ids.len() >= 2 && ids.contains(&one),
+        "the walk back passes the id after the first step: {ids:?} (one {one})"
+    );
 }
