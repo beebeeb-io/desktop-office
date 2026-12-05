@@ -622,24 +622,31 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/common/mod.rs"]
-#[allow(dead_code)]
-mod common_fixture;
-
-#[cfg(test)]
 mod tests {
     #![allow(dead_code)]
     use super::*;
     use crate::edit::{EditKind, Motion};
 
-    use super::common_fixture as common;
 
     fn long_doc(paras: usize) -> Vec<u8> {
         let mut xml = String::new();
         for p in 0..paras {
             xml.push_str(&format!("<w:p><w:r><w:t>{}</w:t></w:r></w:p>", format!("paragraph {p} alpha beta gamma delta epsilon zeta eta theta ").repeat(10)));
         }
-        common::docx_package(&xml, "", &[])
+        use std::io::Write;
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let doc = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{w}"><w:body>{xml}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>"#
+        );
+        let ct = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+        let rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        for (name, data) in [("[Content_Types].xml", ct), ("_rels/.rels", rels), ("word/document.xml", doc.as_str())] {
+            z.start_file(name, o).unwrap();
+            z.write_all(data.as_bytes()).unwrap();
+        }
+        z.finish().unwrap().into_inner()
     }
 
     #[test]
