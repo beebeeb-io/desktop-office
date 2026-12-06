@@ -119,6 +119,14 @@ pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
                     1
                 };
                 w.content.edited(new_steps, depth_after);
+                // One step pushed and it is AutoFormat/AutoCorrect: its undo state is the text as typed (typing
+                // merged into the open step), which no earlier id names. A fresh id, not the saved one (dm-188).
+                if new_steps == 1 && w.s.undo_label() == Some("AutoFormat") {
+                    let fresh = w.content.fresh();
+                    if let Some(last) = w.content.undo.last_mut() {
+                        *last = fresh;
+                    }
+                }
             }
         }
     }
