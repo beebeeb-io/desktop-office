@@ -56,12 +56,19 @@ fn undo_back_to_the_opened_text_gives_the_opened_id() {
 #[test]
 fn undo_of_an_autocorrect_step_is_not_the_saved_id() {
     let mut doc = open();
-    doc.apply(&Op::Move { to: Motion::DocEnd, extend: false }).unwrap();
+    doc.apply(&Op::Move {
+        to: Motion::DocEnd,
+        extend: false,
+    })
+    .unwrap();
     key(&mut doc, " ");
     let saved = key(&mut doc, "teh");
     let after = key(&mut doc, " ");
     let c = doc.apply(&Op::Undo).unwrap();
-    assert!(c.content != saved, "undo of the AutoCorrect step reads as saved");
+    assert!(
+        c.content != saved,
+        "undo of the AutoCorrect step reads as saved"
+    );
     assert!(c.content != after);
     assert_eq!(doc.apply(&Op::Redo).unwrap().content, after);
 }
