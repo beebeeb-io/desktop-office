@@ -62,6 +62,39 @@ pub fn open_pptx(bytes: &[u8]) -> Result<usize, OpenError> {
     Ok(presentation.slides.len())
 }
 
+/// Does once, in this process, what the first document would do: the system fonts are scanned, the default
+/// families loaded, a built-in blank page laid out and drawn (the viewer's reader and, with `edit`, the editor's).
+/// A helper started ahead of its document calls it while it waits, so the first open pays for the document only.
+///
+/// It reads no document, opens no file but the system's font folder (as the readers do), logs nothing and keeps
+/// nothing: every error is dropped, and the test counter of bytes handed to readers is put back to 0.
+pub fn warm() {
+    use wordcraft_doc::props::CharProps;
+    use wordcraft_doc::{Paragraph, para_block};
+
+    // The app asks for page 1 at 2x.
+    const SCALE: f32 = 2.0;
+
+    let mut blank = wordcraft_doc::Document::new();
+    blank.body = vec![para_block(Paragraph::with_text("Warm-up", CharProps::default()))];
+    if let Ok(bytes) = wordcraft_docx::write(&blank) {
+        if let Ok(doc) = Document::open(DocKind::Docx, &bytes, &Limits::default()) {
+            if let Ok((w, h)) = doc.render_size(0, SCALE, None) {
+                let mut out = vec![0u8; w as usize * h as usize * 4];
+                let _ = doc.render_page(0, SCALE, None, &mut out);
+            }
+        }
+    }
+    #[cfg(feature = "edit")]
+    if let Ok(doc) = edit::EditDoc::new_from(edit::EditKind::Docx, edit::Template::Blank) {
+        if let Ok((w, h)) = doc.render_size(0, SCALE, None) {
+            let mut out = vec![0u8; w as usize * h as usize * 4];
+            let _ = doc.render_page(0, SCALE, None, &mut out);
+        }
+    }
+    probe::reset();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +132,15 @@ mod tests {
         // Default gives 1 title slide; add 1 more for a total of 2.
         pres.slides.push(Arc::new(deckcraft_model::Slide::default()));
         deckcraft_pptx::export(&pres).expect("export pptx")
+    }
+
+    #[test]
+    fn warm_runs_and_leaves_no_count() {
+        probe::reset();
+        warm();
+        assert_eq!(probe::bytes_to_readers(), 0);
+        // A second call is as harmless as the first.
+        warm();
     }
 
     #[test]
