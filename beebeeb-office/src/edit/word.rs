@@ -46,6 +46,18 @@ pub(super) struct WordSession {
     prev_layout: Option<Arc<DocLayout>>,
     /// Ids of the content states, beside the engine's undo and redo stacks.
     content: ContentIds,
+    /// While an op runs: what its engine commands did to the content and the undo history.
+    watch: StepWatch,
+}
+
+/// What one op's engine commands did, command by command. An op that changes the content without a step of its
+/// own (keys merged into the open typing step) and then pushes one (a paragraph break: `InsertText("b\nc")`
+/// while typing) leaves a first step whose undo state is the text as typed, which no earlier id names (dm-238).
+#[derive(Default)]
+struct StepWatch {
+    pushed: bool,
+    changed: bool,
+    changed_before_push: bool,
 }
 
 thread_local! {
@@ -63,7 +75,7 @@ pub(super) fn open(bytes: &[u8], limits: &Limits) -> Result<Box<dyn Any + Send>,
         return Err(OpenError::TooLarge(crate::limits::PAGES));
     }
     let digests = digests(&layout);
-    Ok(Box::new(WordSession { s, layout, info, limits: *limits, opts: doc::viewer_render_options(), binary, digests, prev_layout: None, content: ContentIds::default() }))
+    Ok(Box::new(WordSession { s, layout, info, limits: *limits, opts: doc::viewer_render_options(), binary, digests, prev_layout: None, content: ContentIds::default(), watch: StepWatch::default() }))
 }
 
 fn session(doc: &EditDoc) -> Result<&WordSession, EditError> {
@@ -99,26 +111,29 @@ pub(super) fn words(doc: &EditDoc) -> u32 {
 pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<WordSession>()).ok_or(EditError::Engine)?;
     let rev_before = w.s.rev();
-    let (depth_before, typing_before, can_undo, can_redo) = (w.s.undo_depth(), w.s.typing_open(), w.s.can_undo(), w.s.can_redo());
+    let (mark_before, can_undo, can_redo) = (w.s.undo_mark(), w.s.can_undo(), w.s.can_redo());
+    w.watch = StepWatch::default();
     let result = w.run_op(op);
     // A command that failed half way may still have changed the document.
     let changed = w.s.rev() != rev_before;
-    let (depth_after, typing_after) = (w.s.undo_depth(), w.s.typing_open());
+    let (mark_after, depth_after) = (w.s.undo_mark(), w.s.undo_depth());
     if changed {
         doc.revision += 1;
         match op {
             Op::Undo if can_undo => w.content.undone(),
             Op::Redo if can_redo => w.content.redone(),
             _ => {
-                // Typing merged into the open step pushes none; a full history pushes one and drops one.
-                let new_steps = if depth_after > depth_before {
-                    depth_after - depth_before
-                } else if typing_before && typing_after {
-                    0
-                } else {
-                    1
-                };
+                // Steps pushed, counted by the engine's mark (steps ever pushed, dropped ones included), not by
+                // depth: a full history (500) drops one per step pushed, typing merged into the open step pushes
+                // none, and a step that typing at full history opens is still one (dm-238).
+                let new_steps = usize::try_from(mark_after.saturating_sub(mark_before)).unwrap_or(usize::MAX).min(depth_after + 1);
                 w.content.edited(new_steps, depth_after);
+                // The first step pushed has the content as this op left it before the step for its undo state.
+                if new_steps > 0 && w.watch.changed_before_push && new_steps <= w.content.undo.len() {
+                    let fresh = w.content.fresh();
+                    let at = w.content.undo.len() - new_steps;
+                    w.content.undo[at] = fresh;
+                }
                 // One step pushed and it is AutoFormat/AutoCorrect: its undo state is the text as typed (typing
                 // merged into the open step), which no earlier id names. A fresh id, not the saved one (dm-188).
                 if new_steps == 1 && w.s.undo_label() == Some("AutoFormat") {
@@ -197,11 +212,22 @@ pub(super) fn copy(doc: &EditDoc) -> Clip {
 
 impl WordSession {
     fn run(&mut self, id: &str, params: &Value) -> Result<Value, EditError> {
-        self.s.run(id, params).map_err(|e| match e {
+        let (rev, mark) = (self.s.rev(), self.s.undo_mark());
+        let r = self.s.run(id, params).map_err(|e| match e {
             CmdError::Unknown(_) => EditError::Unsupported,
             CmdError::Params(_) | CmdError::Disabled(_) => EditError::NotApplicable,
             CmdError::Failed(_) => EditError::Engine,
-        })
+        });
+        let w = &mut self.watch;
+        if !w.pushed {
+            if self.s.undo_mark() > mark {
+                w.pushed = true;
+                w.changed_before_push = w.changed;
+            } else if self.s.rev() != rev {
+                w.changed = true;
+            }
+        }
+        r
     }
 
     fn refresh_layout(&mut self) {

@@ -139,19 +139,23 @@ mod real {
     pub(in super::super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
         let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SlideSession>()).ok_or(EditError::Engine)?;
         let before = w.doc_ptr();
-        let (depth_before, had_undo, had_redo) = w.s.doc().map(|d| (d.history.undo.len(), !d.history.undo.is_empty(), !d.history.redo.is_empty())).unwrap_or_default();
+        let (top_before, had_undo, had_redo) =
+            w.s.doc().map(|d| (d.history.undo.last().map(|e| e.doc.clone()), !d.history.undo.is_empty(), !d.history.redo.is_empty())).unwrap_or_default();
         let result = w.run_op(op);
         // A command that failed half way may still have changed the document.
         let changed = !Arc::ptr_eq(&before, &w.doc_ptr());
-        let depth_after = w.s.doc().map(|d| d.history.undo.len()).unwrap_or_default();
+        // Counted above the old top, not by depth: a full history (500 steps, or the byte budget) drops old
+        // steps as it pushes new ones (dm-238).
+        let (new_steps, depth_after) =
+            w.s.doc().map(|d| (super::super::sheet::steps_above(&d.history.undo, top_before.as_ref(), |e| &e.doc), d.history.undo.len())).unwrap_or_default();
         if changed {
             doc.revision += 1;
             // Slides: the engine's undo steps are the ids' steps, one for one (a step that merged into the
-            // previous one, depth unchanged, only makes a fresh id).
+            // previous one only makes a fresh id).
             match op {
                 Op::Undo if had_undo => w.content.undone(),
                 Op::Redo if had_redo => w.content.redone(),
-                _ => w.content.edited(depth_after.saturating_sub(depth_before), depth_after),
+                _ => w.content.edited(new_steps, depth_after),
             }
         }
         let revision = doc.revision;
