@@ -538,9 +538,12 @@ fn plan(orig: &Package, out: &Package) -> Vec<Carried> {
     plan
 }
 
+/// The parts of a [`closure`] and the relationship files (name, bytes) among them.
+type Closure = (Vec<String>, Vec<(String, Vec<u8>)>);
+
 /// The target and everything its own relationships reach (signatures of a macro project). `None` when a
 /// relationship inside points at a part the original does not have (the result would dangle).
-fn closure(orig: &Package, target: &str) -> Option<(Vec<String>, Vec<(String, Vec<u8>)>)> {
+fn closure(orig: &Package, target: &str) -> Option<Closure> {
     let mut parts = vec![target.to_string()];
     let mut rels_files = Vec::new();
     let mut queue = vec![(target.to_string(), 0usize)];
@@ -910,41 +913,6 @@ fn unesc(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn edit_preserve_names_and_targets() {
-        assert_eq!(source_of("word/_rels/document.xml.rels").as_deref(), Some("word/document.xml"));
-        assert_eq!(source_of("_rels/.rels").as_deref(), Some(""));
-        assert_eq!(rels_name_of("ppt/charts/chart1.xml"), "ppt/charts/_rels/chart1.xml.rels");
-        assert_eq!(rels_name_of(""), "_rels/.rels");
-        assert_eq!(relative("word/document.xml", "word/vbaProject.bin"), "vbaProject.bin");
-        assert_eq!(relative("ppt/charts/chart1.xml", "ppt/charts/style1.xml"), "style1.xml");
-        assert_eq!(relative("", "customUI/x.xml"), "customUI/x.xml");
-        assert_eq!(relative("ppt/charts/chart1.xml", "ppt/media/a.png"), "../media/a.png");
-    }
-
-    #[test]
-    fn edit_preserve_flat_xml_reader() {
-        let ct = "<Types xmlns='x'><Default Extension=\"xml\" ContentType=\"a/xml\"/><Override PartName=\"/a/b.xml\" ContentType=\"t/b\"/></Types>";
-        assert_eq!(content_type_of(ct, "a/b.xml").as_deref(), Some("t/b"));
-        assert_eq!(content_type_of(ct, "z.XML").as_deref(), Some("a/xml"));
-        let ct2 = set_override(ct, "a/b.xml", "t/c").unwrap();
-        assert_eq!(content_type_of(&ct2, "a/b.xml").as_deref(), Some("t/c"));
-        assert_eq!(ct2.matches("/a/b.xml").count(), 1);
-        let empty = "<?xml version=\"1.0\"?><Relationships xmlns=\"r\"/>";
-        let r = add_rel(empty, "rId1", "T", "t.bin").unwrap();
-        assert_eq!(parse_rels(r.as_bytes()).len(), 1);
-    }
-
-    #[test]
-    fn edit_preserve_unreadable_packages_are_unsupported() {
-        assert_eq!(carry(b"a", b"b".to_vec()).unwrap_err(), SaveError::Unsupported);
-    }
-}
-
 // ---- the document thumbnail ---------------------------------------------------------------------------------
 
 const REL_THUMBNAIL: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail";
@@ -1033,7 +1001,7 @@ pub(super) fn png_of_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     let mut raw = Vec::with_capacity((w as usize * 3 + 1) * h as usize);
     for row in rgba.chunks_exact(w as usize * 4).take(h as usize) {
         raw.push(0);
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             let a = px[3] as u32;
             for c in &px[..3] {
                 raw.push(((*c as u32 * a + 255 * (255 - a)) / 255) as u8);
@@ -1078,4 +1046,39 @@ fn crc32(data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_preserve_names_and_targets() {
+        assert_eq!(source_of("word/_rels/document.xml.rels").as_deref(), Some("word/document.xml"));
+        assert_eq!(source_of("_rels/.rels").as_deref(), Some(""));
+        assert_eq!(rels_name_of("ppt/charts/chart1.xml"), "ppt/charts/_rels/chart1.xml.rels");
+        assert_eq!(rels_name_of(""), "_rels/.rels");
+        assert_eq!(relative("word/document.xml", "word/vbaProject.bin"), "vbaProject.bin");
+        assert_eq!(relative("ppt/charts/chart1.xml", "ppt/charts/style1.xml"), "style1.xml");
+        assert_eq!(relative("", "customUI/x.xml"), "customUI/x.xml");
+        assert_eq!(relative("ppt/charts/chart1.xml", "ppt/media/a.png"), "../media/a.png");
+    }
+
+    #[test]
+    fn edit_preserve_flat_xml_reader() {
+        let ct = "<Types xmlns='x'><Default Extension=\"xml\" ContentType=\"a/xml\"/><Override PartName=\"/a/b.xml\" ContentType=\"t/b\"/></Types>";
+        assert_eq!(content_type_of(ct, "a/b.xml").as_deref(), Some("t/b"));
+        assert_eq!(content_type_of(ct, "z.XML").as_deref(), Some("a/xml"));
+        let ct2 = set_override(ct, "a/b.xml", "t/c").unwrap();
+        assert_eq!(content_type_of(&ct2, "a/b.xml").as_deref(), Some("t/c"));
+        assert_eq!(ct2.matches("/a/b.xml").count(), 1);
+        let empty = "<?xml version=\"1.0\"?><Relationships xmlns=\"r\"/>";
+        let r = add_rel(empty, "rId1", "T", "t.bin").unwrap();
+        assert_eq!(parse_rels(r.as_bytes()).len(), 1);
+    }
+
+    #[test]
+    fn edit_preserve_unreadable_packages_are_unsupported() {
+        assert_eq!(carry(b"a", b"b".to_vec()).unwrap_err(), SaveError::Unsupported);
+    }
 }

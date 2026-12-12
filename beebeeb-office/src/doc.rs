@@ -132,7 +132,8 @@ impl Document {
     /// straight RGBA. The renderer draws into its own raster, which is then copied into `out`
     /// once.
     pub fn render_page(&self, page: u32, scale: f32, region: Option<Rect>, out: &mut [u8]) -> Result<RenderInfo, RenderError> {
-        render_page_of(&self.doc, &self.layout, &self.opts, &self.limits, page, scale, region, out, |n| self.missing_on(n))
+        let laid = Laid { doc: &self.doc, layout: &self.layout, opts: &self.opts, limits: &self.limits };
+        render_page_of(laid, page, scale, region, out, |n| self.missing_on(n))
     }
 
     /// The headings (outline level 1 to 9) of the body, in order, with the page each starts on;
@@ -233,18 +234,24 @@ pub(crate) fn render_size_of(layout: &DocLayout, limits: &Limits, page: u32, sca
     }
 }
 
+/// A model with its layout, render options and limits: what [`render_page_of`] draws from.
+pub(crate) struct Laid<'a> {
+    pub doc: &'a wordcraft_doc::Document,
+    pub layout: &'a DocLayout,
+    pub opts: &'a RenderOptions,
+    pub limits: &'a Limits,
+}
+
 /// [`Document::render_page`] over any model and layout; `missing` answers `missing_content` for the page.
 pub(crate) fn render_page_of(
-    doc: &wordcraft_doc::Document,
-    layout: &DocLayout,
-    opts: &RenderOptions,
-    limits: &Limits,
+    laid: Laid<'_>,
     page: u32,
     scale: f32,
     region: Option<Rect>,
     out: &mut [u8],
     missing: impl FnOnce(usize) -> bool,
 ) -> Result<RenderInfo, RenderError> {
+    let Laid { doc, layout, opts, limits } = laid;
     let (w, h) = render_size_of(layout, limits, page, scale, region)?;
     check_buffer(w, h, out)?;
     let n = page as usize;

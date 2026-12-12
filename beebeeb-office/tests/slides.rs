@@ -246,7 +246,7 @@ fn a_slide_renders_as_pixels_of_its_size() {
         assert_eq!((info.w, info.h), want, "the raster written at {scale}");
         let (distinct, _) = colour_stats(&px);
         assert!(distinct >= 10, "slide 0 at {scale} is drawn: {distinct} distinct RGBA values");
-        assert!(px.chunks_exact(4).all(|p| p[3] == 255), "every pixel at {scale} is opaque (straight RGBA)");
+        assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255), "every pixel at {scale} is opaque (straight RGBA)");
         assert!(!info.missing_content, "nothing on slide 0 is missing at {scale}");
         save_png(&format!("slides-render-{}x{}", want.0, want.1), want.0, want.1, &px);
     }
@@ -305,7 +305,7 @@ fn a_renderer_image_of_another_size_writes_nothing() {
     let opaque = [0x11u8, 0x22, 0x33, 0xFF];
     let got = deck.render_slide_with(0, 1.0, &mut out, |rw, rh| (rw, rh, opaque.repeat(rw as usize * rh as usize)));
     assert_eq!(got.map(|i| (i.w, i.h)), Ok((w, h)), "an image of the size is accepted");
-    assert!(out.chunks_exact(4).all(|p| p == opaque), "and written into the buffer");
+    assert!(out.as_chunks::<4>().0.iter().all(|p| *p == opaque), "and written into the buffer");
 }
 
 #[test]
@@ -522,7 +522,7 @@ fn a_corpus_pptx_renders_every_slide() {
 /// The box of everything that is not white, in points: (left, top, right, bottom).
 fn ink_box_pt(w: u32, rgba: &[u8], scale: f32) -> (f32, f32, f32, f32) {
     let (mut l, mut t, mut r, mut b) = (u32::MAX, u32::MAX, 0u32, 0u32);
-    for (i, px) in rgba.chunks_exact(4).enumerate() {
+    for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
         if px[0] < 200 || px[1] < 200 || px[2] < 200 {
             let (x, y) = (i as u32 % w, i as u32 / w);
             (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));

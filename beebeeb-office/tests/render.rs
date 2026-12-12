@@ -162,7 +162,7 @@ fn a_page_text_sits_at_the_same_points_at_every_display_scale() {
         .map(|scale| {
             let (info, rgba) = render(&doc, 0, scale);
             let (mut l, mut t, mut r, mut b) = (u32::MAX, u32::MAX, 0u32, 0u32);
-            for (i, px) in rgba.chunks_exact(4).enumerate() {
+            for (i, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
                 if px[0] < 200 || px[1] < 200 || px[2] < 200 {
                     let (x, y) = (i as u32 % info.w, i as u32 / info.w);
                     (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));

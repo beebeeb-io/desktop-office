@@ -229,7 +229,7 @@ fn text(out: &mut [u8], px: (u32, u32), scale: f32, faces: &Faces, p: &Prim) -> 
 }
 
 fn fill(out: &mut [u8], c: Rgba) {
-    for px in out.chunks_exact_mut(4) {
+    for px in out.as_chunks_mut::<4>().0 {
         px.copy_from_slice(&c);
     }
 }
@@ -238,7 +238,7 @@ fn fill(out: &mut [u8], c: Rgba) {
 fn frame(out: &mut [u8], w: u32, h: u32) {
     fill(out, FRAME_FILL);
     let (w, h) = (w as usize, h as usize);
-    for (i, px) in out.chunks_exact_mut(4).enumerate() {
+    for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (i % w, i / w);
         if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
             px.copy_from_slice(&FRAME_EDGE);

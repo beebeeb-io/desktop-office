@@ -712,7 +712,7 @@ fn names_a_workbook(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> bool {
 /// The text of an XML part: UTF-16 when it starts with a byte-order mark for it, else UTF-8.
 fn xml_text(raw: &[u8]) -> String {
     let utf16 = |be: bool| {
-        let units: Vec<u16> = raw[2..].chunks_exact(2).map(|p| if be { u16::from_be_bytes([p[0], p[1]]) } else { u16::from_le_bytes([p[0], p[1]]) }).collect();
+        let units: Vec<u16> = raw[2..].as_chunks::<2>().0.iter().map(|p| if be { u16::from_be_bytes([p[0], p[1]]) } else { u16::from_le_bytes([p[0], p[1]]) }).collect();
         String::from_utf16_lossy(&units)
     };
     match raw {

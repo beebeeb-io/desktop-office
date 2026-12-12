@@ -30,7 +30,7 @@ pub fn render(doc: &Document, page: u32, scale: f32) -> (RenderInfo, Vec<u8>) {
 /// (distinct RGBA colours, share of the pixels the most common colour covers).
 pub fn colour_stats(rgba: &[u8]) -> (usize, f64) {
     let mut counts: HashMap<[u8; 4], usize> = HashMap::new();
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         *counts.entry([px[0], px[1], px[2], px[3]]).or_default() += 1;
     }
     let total = (rgba.len() / 4).max(1);
@@ -71,7 +71,9 @@ pub fn canary_png() -> Vec<u8> {
 
 /// Pixels of the canary's colour in a rendered page.
 pub fn canary_pixels(rgba: &[u8]) -> usize {
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[0] >= 200 && p[1] <= 80 && p[2] >= 200)
         .count()
 }
@@ -399,7 +401,7 @@ fn put64(v: &mut [u8], at: usize, x: u64) {
 /// most 3 streams and 128 sectors (one FAT sector, one directory sector).
 pub fn cfb_file(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
     assert!(
-        streams.len() <= CFB_SECTOR / 128 - 1,
+        streams.len() < CFB_SECTOR / 128,
         "one directory sector holds the root and 3 streams"
     );
     let data: Vec<Vec<u8>> = streams
@@ -476,7 +478,7 @@ pub fn cfb_file(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
     };
     entry(&mut dir, 0, "Root Entry", 5, CFB_END_OF_CHAIN, 0);
     for (i, ((name, _), d)) in streams.iter().zip(&data).enumerate() {
-        entry(&mut dir, i + 1, *name, 2, starts[i], d.len() as u64);
+        entry(&mut dir, i + 1, name, 2, starts[i], d.len() as u64);
     }
     for id in streams.len() + 1..CFB_SECTOR / 128 {
         put32(&mut dir, id * 128 + 0x44, CFB_NO_STREAM);

@@ -77,20 +77,19 @@ pub fn warm() {
 
     let mut blank = wordcraft_doc::Document::new();
     blank.body = vec![para_block(Paragraph::with_text("Warm-up", CharProps::default()))];
-    if let Ok(bytes) = wordcraft_docx::write(&blank) {
-        if let Ok(doc) = Document::open(DocKind::Docx, &bytes, &Limits::default()) {
-            if let Ok((w, h)) = doc.render_size(0, SCALE, None) {
-                let mut out = vec![0u8; w as usize * h as usize * 4];
-                let _ = doc.render_page(0, SCALE, None, &mut out);
-            }
-        }
+    if let Ok(bytes) = wordcraft_docx::write(&blank)
+        && let Ok(doc) = Document::open(DocKind::Docx, &bytes, &Limits::default())
+        && let Ok((w, h)) = doc.render_size(0, SCALE, None)
+    {
+        let mut out = vec![0u8; w as usize * h as usize * 4];
+        let _ = doc.render_page(0, SCALE, None, &mut out);
     }
     #[cfg(feature = "edit")]
-    if let Ok(doc) = edit::EditDoc::new_from(edit::EditKind::Docx, edit::Template::Blank) {
-        if let Ok((w, h)) = doc.render_size(0, SCALE, None) {
-            let mut out = vec![0u8; w as usize * h as usize * 4];
-            let _ = doc.render_page(0, SCALE, None, &mut out);
-        }
+    if let Ok(doc) = edit::EditDoc::new_from(edit::EditKind::Docx, edit::Template::Blank)
+        && let Ok((w, h)) = doc.render_size(0, SCALE, None)
+    {
+        let mut out = vec![0u8; w as usize * h as usize * 4];
+        let _ = doc.render_page(0, SCALE, None, &mut out);
     }
     probe::reset();
 }

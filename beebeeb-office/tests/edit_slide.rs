@@ -116,7 +116,7 @@ fn edit_slide_undo_redo_restore() {
     assert_eq!(titles(&doc)[0], "Changed");
     doc.apply(&Op::Redo).unwrap();
     assert_eq!(doc.info().unwrap().pages, 4);
-    assert!(matches!(doc.apply(&Op::Redo), Err(_)), "nothing left to redo");
+    assert!(doc.apply(&Op::Redo).is_err(), "nothing left to redo");
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn edit_slide_marks_align_click_and_view() {
     let mut px = vec![0u8; pw as usize * ph as usize * 4];
     let info = doc.render_page(0, 1.0, None, &mut px).unwrap();
     assert_eq!((info.w, info.h), (pw, ph));
-    assert!(px.chunks_exact(4).any(|p| p[..3] != [255, 255, 255]), "the slide is drawn");
+    assert!(px.as_chunks::<4>().0.iter().any(|p| p[..3] != [255, 255, 255]), "the slide is drawn");
     let _ = Size::default();
 }
 
@@ -220,7 +220,7 @@ fn edit_slide_image_from_bytes() {
     };
     let c = doc.apply(&Op::Image { bytes: png, png: true }).expect("inserts");
     assert!(matches!(c.dirty, Dirty::Rects(_)));
-    assert_eq!(doc.apply(&Op::Image { bytes: b"not a picture".to_vec(), png: true }).is_err(), true);
+    assert!(doc.apply(&Op::Image { bytes: b"not a picture".to_vec(), png: true }).is_err());
     let saved = doc.save().expect("saves");
     let (p, _) = deckcraft_pptx::import_checked(&saved).unwrap();
     assert!(p.slides.iter().any(|s| s.shapes.iter().any(|sh| matches!(sh.kind, deckcraft_model::ShapeKind::Picture { .. }))));

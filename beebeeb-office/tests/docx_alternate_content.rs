@@ -101,7 +101,7 @@ fn what_is_missing(bytes: &[u8]) -> Vec<String> {
 /// Pixels of the CNIG logo's green (the fallback PNG's lettering) in the top `rows` rows of a page.
 fn logo_green(rgba: &[u8], w: u32, rows: u32) -> usize {
     let end = (w as usize * rows as usize * 4).min(rgba.len());
-    rgba[..end].chunks_exact(4).filter(|p| u16::from(p[1]) > u16::from(p[0]) + 40 && u16::from(p[1]) > u16::from(p[2]) + 20).count()
+    rgba[..end].as_chunks::<4>().0.iter().filter(|p| u16::from(p[1]) > u16::from(p[0]) + 40 && u16::from(p[1]) > u16::from(p[2]) + 20).count()
 }
 
 #[test]

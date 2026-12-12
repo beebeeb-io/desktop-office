@@ -95,7 +95,8 @@ pub(super) fn render_size(doc: &EditDoc, page: u32, scale: f32, region: Option<R
 
 pub(super) fn render_page(doc: &EditDoc, page: u32, scale: f32, region: Option<Rect>, out: &mut [u8]) -> Result<RenderInfo, RenderError> {
     let w = session(doc).map_err(|_| RenderError::Engine)?;
-    doc::render_page_of(&w.s.doc, &w.layout, &w.opts, &w.limits, page, scale, region, out, |n| doc::page_missing(&w.s.doc, &w.layout, &w.opts, n))
+    let laid = doc::Laid { doc: &w.s.doc, layout: &w.layout, opts: &w.opts, limits: &w.limits };
+    doc::render_page_of(laid, page, scale, region, out, |n| doc::page_missing(&w.s.doc, &w.layout, &w.opts, n))
 }
 
 pub(super) fn outline(doc: &EditDoc) -> Vec<OutlineEntry> {

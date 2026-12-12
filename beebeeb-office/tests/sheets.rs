@@ -373,7 +373,7 @@ mod sheets {
         let (info, px) = render(&book, 1, 1.0);
         assert!(!info.missing_content, "the small picture is shown");
         assert!(probe::bytes_to_readers() > 0, "the decoder was handed the small picture");
-        assert!(px.chunks_exact(4).filter(|p| p == &[0x20, 0x80, 0x40, 0xFF]).count() > 100, "its colour is drawn");
+        assert!(px.as_chunks::<4>().0.iter().filter(|p| **p == [0x20, 0x80, 0x40, 0xFF]).count() > 100, "its colour is drawn");
 
         // 20,000 x 10 px: over the 16,384 px side limit by its header.
         let mut wb = charted();
@@ -383,7 +383,7 @@ mod sheets {
         let (info, px) = render(&book, 1, 1.0);
         assert!(info.missing_content, "the large picture is not shown");
         assert_eq!(probe::bytes_to_readers(), 0, "and never handed to the decoder");
-        assert_eq!(px.chunks_exact(4).filter(|p| p == &[0x20, 0x80, 0x40, 0xFF]).count(), 0, "none of it is drawn");
+        assert_eq!(px.as_chunks::<4>().0.iter().filter(|p| **p == [0x20, 0x80, 0x40, 0xFF]).count(), 0, "none of it is drawn");
         assert!(book.cells(0, CellRange { row: 19, col: 0, rows: 1, cols: 1 }).missing_content, "the block under it says so");
         assert!(!book.cells(0, whole(10, 3)).missing_content, "a block away from it does not");
     }

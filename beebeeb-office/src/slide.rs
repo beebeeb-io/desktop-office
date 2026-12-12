@@ -522,7 +522,7 @@ fn title_text(raw: &str) -> String {
 /// Straight RGBA from the renderer's premultiplied RGBA, in place. Every pixel is opaque (the
 /// slide is drawn on white), so this changes nothing unless a pixel is not.
 fn unpremultiply(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = u32::from(px[3]);
         if a != 0 && a != 255 {
             for c in &mut px[..3] {

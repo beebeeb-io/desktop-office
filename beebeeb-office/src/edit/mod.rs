@@ -18,7 +18,7 @@ mod word;
 
 pub use types::*;
 
-use crate::{CellBlock, CellRange, DocInfo, Limits, OpenError, OutlineEntry, Rect, RenderError, RenderInfo};
+use crate::{CellBlock, DocInfo, Limits, OpenError, OutlineEntry, Rect, RenderError, RenderInfo};
 
 /// A document open for editing: the bytes it was opened from, the engine's session and a revision that
 /// rises with every change.

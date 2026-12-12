@@ -158,7 +158,7 @@ fn edit_sheet_make_table_survives_the_save() {
     select(&mut doc, 0, 0, 4, 2);
     doc.apply(&Op::MakeTable).unwrap();
     let saved = doc.save().unwrap();
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(saved.as_slice())).unwrap();
+    let z = zip::ZipArchive::new(std::io::Cursor::new(saved.as_slice())).unwrap();
     assert!(z.file_names().any(|n| n.starts_with("xl/tables/")));
 }
 
