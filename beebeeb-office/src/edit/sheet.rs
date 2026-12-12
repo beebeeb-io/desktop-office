@@ -281,29 +281,44 @@ pub(super) fn render_anchor(doc: &EditDoc, sheet: u32, anchor: u32, scale: f32, 
 
 pub(super) fn apply(doc: &mut EditDoc, op: &Op) -> Result<Change, EditError> {
     let w = doc.engine.as_mut().and_then(|e| e.downcast_mut::<SheetSession>()).ok_or(EditError::Engine)?;
-    let (before, depth_before, had_undo, had_redo) = {
+    let (before, top_before, had_undo, had_redo) = {
         let d = w.s.doc().map_err(|_| EditError::Engine)?;
-        (d.wb.clone(), d.undo.len(), !d.undo.is_empty(), !d.redo.is_empty())
+        (d.wb.clone(), d.undo.last().map(|e| e.wb.clone()), !d.undo.is_empty(), !d.redo.is_empty())
     };
     let result = w.run_op(op);
     // A command that failed half way may still have changed the workbook.
     let after = w.s.doc().map_err(|_| EditError::Engine)?.wb.clone();
     let moved = !Arc::ptr_eq(&before, &after);
     let cells = if moved { changed_cells(&before, &after) } else { Vec::new() };
-    let depth_after = w.s.doc().map_err(|_| EditError::Engine)?.undo.len();
+    let (new_steps, depth_after) = {
+        let d = w.s.doc().map_err(|_| EditError::Engine)?;
+        (steps_above(&d.undo, top_before.as_ref(), |e| &e.wb), d.undo.len())
+    };
     if moved {
         doc.revision += 1;
         // Sheets: the engine's undo steps are the ids' steps, one for one (a step that merged into the
-        // previous one, depth unchanged, only makes a fresh id).
+        // previous one only makes a fresh id).
         match op {
             Op::Undo if had_undo => w.content.undone(),
             Op::Redo if had_redo => w.content.redone(),
-            _ => w.content.edited(depth_after.saturating_sub(depth_before), depth_after),
+            _ => w.content.edited(new_steps, depth_after),
         }
     }
     let change = w.change(doc.revision, w.content.current(), cells, moved);
     result?;
     Ok(change)
+}
+
+/// The undo steps an edit pushed: those above the step that was on top before it (`top`, by its snapshot).
+/// Not the change in depth: with the history full (gridcraft keeps 100 steps) each new step drops the oldest,
+/// so the depth stays the same while a step was pushed (dm-238). With the old top gone (pushed out by as many
+/// new steps, or by the byte budget) every step left is new and the id before the edit is gone with it: one
+/// more than the depth. An id too many only makes Save live on a saved state; one too few loses edits.
+pub(super) fn steps_above<E, T>(undo: &[E], top: Option<&Arc<T>>, snapshot: impl Fn(&E) -> &Arc<T>) -> usize {
+    match top {
+        Some(t) => undo.iter().rposition(|e| Arc::ptr_eq(snapshot(e), t)).map_or(undo.len() + 1, |k| undo.len() - 1 - k),
+        None => undo.len(),
+    }
 }
 
 /// A grid has no points to click on here: its geometry and hit test are the app's.
